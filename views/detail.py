@@ -1199,6 +1199,35 @@ def render_add_interaction():
     st.rerun()
 
 
+def _bank_rows_by_office(src: pd.DataFrame) -> pd.DataFrame:
+    """銀行打診のやりとり（1件1行）を、支店ごとに1行へまとめる。
+
+    src は日付の新しい順に並んでいる前提（render_interactions の SQL の order by）。
+    - 担当者：その支店でやりとりした人を、新しいやりとりに出てきた順に重複なく並べる
+      （後任・前任が両方出る。例「前田、谷口 航一」）
+    - 最終接触：いちばん新しい日付
+    - 融資可能額：値が入っているうち、いちばん新しいもの
+    支店の並びは、最終接触の新しい順（src の並びのまま最初に出た順）。
+    """
+    out = []
+    for oid, g in src.groupby("office_id", sort=False):
+        names = []
+        for s in g["担当者"]:
+            for n in str(s).split(" / "):
+                n = n.strip()
+                if n and n not in names:
+                    names.append(n)
+        dates = [d for d in g["日付"] if str(d).strip()]
+        amts = g["融資可能額"].dropna()
+        out.append({"office_id": oid,
+                    "会社": g["会社"].iloc[0], "拠点": g["拠点"].iloc[0],
+                    "担当者": "、".join(names),
+                    "最終接触": dates[0] if dates else "",
+                    "件数": len(g),
+                    "融資可能額": amts.iloc[0] if len(amts) else None})
+    return pd.DataFrame(out)
+
+
 def render_interactions():
     """この物件に関わっている業者。売買仲介（紹介元こみ）→ 銀行・賃貸 → 追加 の順。"""
     c = st.columns([5, 1.6], vertical_alignment="bottom")
@@ -1255,10 +1284,12 @@ def render_interactions():
     # 「内容」は表に入れない。st.dataframe は1セル1行しか描けず、賃貸ヒアリングは
     # 700〜1100字あって畳まれてしまうため、表の下に全文で出す（_content_blocks）。
     # 3つめは「相手先の種別」。行を選んだときに、どの取引先画面へ飛ぶかを決める。
-    groups = [("bank_inquiry", "銀行打診", ["会社", "拠点", "担当者", "融資可能額"], "bank"),
+    groups = [("bank_inquiry", "銀行打診",
+               ["会社", "拠点", "担当者", "最終接触", "件数", "融資可能額"], "bank"),
               ("rental_hearing", "賃貸ヒアリング", ["日付", "拠点", "担当者"], "rental_agency")]
 
-    WIDTH = {"日付": 100, "会社": 240, "拠点": 260, "担当者": 220, "融資可能額": 120}
+    WIDTH = {"日付": 100, "会社": 200, "拠点": 200, "担当者": 220, "融資可能額": 120,
+             "最終接触": 100, "件数": 60}
 
     render_sales_brokers(hist[hist["kind"] == "sales_contact"])
 
@@ -1267,18 +1298,27 @@ def render_interactions():
         src = hist[hist["kind"] == kind]
         if src.empty:
             continue
+        # 表の行の単位。銀行打診は支店ごとに1行にまとめる（2026-11-27 土井さん）。
+        # やりとり1件＝1行だと、同じ支店とのやりとりが積み重なるたびに
+        # 「会社・拠点・担当者」が同じ行が並ぶだけで、見分けがつかなかった。
+        # 行を選んで飛ぶ先も支店なので、支店単位で揃える。やりとりの本文は表の下に1件ずつ出る。
+        tbl = _bank_rows_by_office(src) if kind == "bank_inquiry" else src
         # 1件も値がない列は出さない。融資可能額は現状139件すべて空で、
         # 空の列があるだけで表が読みにくくなる。値が入れば自動でまた出る。
         # notna は数値列（NaN）用、空文字判定は文字列列用。両方見ないと取りこぼす
         vis = [c for c in cols
-               if src[c].notna().any()
-               and (src[c].astype(str).str.strip() != "").any()]
-        table = src[vis + ["office_id"]]
+               if tbl[c].notna().any()
+               and (tbl[c].astype(str).str.strip() != "").any()]
+        table = tbl[vis + ["office_id"]].reset_index(drop=True)
         shown_any = True
+        n_party = (src["office_id"].nunique() if kind == "bank_inquiry"
+                   else src["担当者"].nunique())
         st.markdown(f"###### {label}")
-        st.caption(f"相手先 {src['担当者'].nunique()} 件・やりとり {len(src)} 件"
+        st.caption(f"相手先 {n_party} 件・やりとり {len(src)} 件"
                   "　—　行を選ぶと相手先の担当者を直せます")
         conf = {c: (money(c) if c == "融資可能額"
+                    else st.column_config.NumberColumn(c, width=WIDTH[c], format="%d 件")
+                    if c == "件数"
                     else st.column_config.TextColumn(c, width=WIDTH[c])) for c in vis}
         conf["office_id"] = None  # 飛び先を持たせるだけの列。画面には出さない
         ev = st.dataframe(table, width="stretch", hide_index=True, column_config=conf,
