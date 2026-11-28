@@ -1585,9 +1585,49 @@ def render_versions():
 
 
 # ── 描画 ────────────────────────────────────────────────────
+OFFER_COLS = ["提出日", "買付額", "指値率", "支払方法", "必要融資額", "銀行", "送り先",
+              "担当者", "有効期限", "状況", "状況の日", "返事"]
+
+
+def offer_table_config(cols) -> dict:
+    """買付の表の列の見せ方。物件詳細と買付一覧で共通にする。"""
+    conf = {
+        "買付額": money("買付額"), "販売価格": money("販売価格"),
+        "必要融資額": money("必要融資額"),
+        "指値率": st.column_config.NumberColumn("指値率", format="%.1f%%"),
+        "残り日数": st.column_config.NumberColumn("残り日数", format="%d 日"),
+        "返事": st.column_config.TextColumn("返事", width="large"),
+        "メモ": st.column_config.TextColumn("メモ", width="large"),
+    }
+    return {k: v for k, v in conf.items() if k in cols}
+
+
+def render_offers():
+    """この物件に出した買付（re_offers）。記録はAIが入れるので、ここは読むだけ。
+
+    1件も出していない物件では何も出さない（ほとんどの物件が該当し、空の見出しが邪魔になるため）。
+    """
+    df = query('select * from re_offers_v where property_id = :pid order by "提出日" desc',
+               {"pid": str(prop["id"])})
+    if df.empty:
+        return
+    st.markdown("#### 出した買付")
+    for c in ("提出日", "有効期限", "状況の日"):
+        df[c] = pd.to_datetime(df[c], errors="coerce").dt.strftime("%Y-%m-%d").fillna("")
+    for c in ("銀行", "送り先", "担当者", "返事"):
+        df[c] = df[c].fillna("").astype(str)
+    # 1件も値がない列は出さない（必要融資額・返事などは空のことが多い）
+    vis = [c for c in OFFER_COLS
+           if df[c].notna().any() and (df[c].astype(str).str.strip() != "").any()]
+    st.dataframe(df[vis], width="stretch", hide_index=True,
+                 column_config=offer_table_config(vis))
+    st.caption("記録・状況の更新は AI に伝えて行います。一覧はサイドバーの「出した買付」")
+
+
 def render_main():
     ar, row, bank_rate = render_summary()
     render_memo()
+    render_offers()
     render_interactions()
     render_edit_form()
     # 計算値の内訳は、ふだんは見ない。物件情報のさらに下に畳んで置く

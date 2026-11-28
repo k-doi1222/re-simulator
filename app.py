@@ -16,6 +16,7 @@ pg = st.navigation({
         st.Page("views/list.py", title="物件一覧", icon=":material/list:", default=True),
         st.Page("views/detail.py", title="物件詳細", icon=":material/apartment:"),
         st.Page("views/new.py", title="物件を登録", icon=":material/add:"),
+        st.Page("views/offers.py", title="出した買付", icon=":material/request_quote:"),
     ],
     "取引先": [
         st.Page("views/banks.py", title="銀行", icon=":material/account_balance:"),
