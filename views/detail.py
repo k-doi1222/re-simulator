@@ -1199,8 +1199,8 @@ def render_add_interaction():
     st.rerun()
 
 
-def _bank_rows_by_office(src: pd.DataFrame) -> pd.DataFrame:
-    """銀行打診のやりとり（1件1行）を、支店ごとに1行へまとめる。
+def _rows_by_office(src: pd.DataFrame) -> pd.DataFrame:
+    """銀行打診・賃貸ヒアリングのやりとり（1件1行）を、支店（拠点）ごとに1行へまとめる。
 
     src は日付の新しい順に並んでいる前提（render_interactions の SQL の order by）。
     - 担当者：その支店でやりとりした人を、新しいやりとりに出てきた順に重複なく並べる
@@ -1286,7 +1286,8 @@ def render_interactions():
     # 3つめは「相手先の種別」。行を選んだときに、どの取引先画面へ飛ぶかを決める。
     groups = [("bank_inquiry", "銀行打診",
                ["会社", "拠点", "担当者", "最終接触", "件数", "融資可能額"], "bank"),
-              ("rental_hearing", "賃貸ヒアリング", ["日付", "拠点", "担当者"], "rental_agency")]
+              ("rental_hearing", "賃貸ヒアリング",
+               ["拠点", "担当者", "最終接触", "件数"], "rental_agency")]
 
     WIDTH = {"日付": 100, "会社": 200, "拠点": 200, "担当者": 220, "融資可能額": 120,
              "最終接触": 100, "件数": 60}
@@ -1298,11 +1299,11 @@ def render_interactions():
         src = hist[hist["kind"] == kind]
         if src.empty:
             continue
-        # 表の行の単位。銀行打診は支店ごとに1行にまとめる（2026-11-27 土井さん）。
-        # やりとり1件＝1行だと、同じ支店とのやりとりが積み重なるたびに
-        # 「会社・拠点・担当者」が同じ行が並ぶだけで、見分けがつかなかった。
+        # 表の行の単位。支店（拠点）ごとに1行にまとめる（銀行打診 2026-11-27、
+        # 賃貸ヒアリング 2026-11-29 土井さん）。やりとり1件＝1行だと、同じ相手との
+        # やりとりが積み重なるたびに「拠点・担当者」が同じ行が並ぶだけで、見分けがつかなかった。
         # 行を選んで飛ぶ先も支店なので、支店単位で揃える。やりとりの本文は表の下に1件ずつ出る。
-        tbl = _bank_rows_by_office(src) if kind == "bank_inquiry" else src
+        tbl = _rows_by_office(src)
         # 1件も値がない列は出さない。融資可能額は現状139件すべて空で、
         # 空の列があるだけで表が読みにくくなる。値が入れば自動でまた出る。
         # notna は数値列（NaN）用、空文字判定は文字列列用。両方見ないと取りこぼす
@@ -1311,8 +1312,7 @@ def render_interactions():
                and (tbl[c].astype(str).str.strip() != "").any()]
         table = tbl[vis + ["office_id"]].reset_index(drop=True)
         shown_any = True
-        n_party = (src["office_id"].nunique() if kind == "bank_inquiry"
-                   else src["担当者"].nunique())
+        n_party = src["office_id"].nunique()
         st.markdown(f"###### {label}")
         st.caption(f"相手先 {n_party} 件・やりとり {len(src)} 件"
                   "　—　行を選ぶと相手先の担当者を直せます")
